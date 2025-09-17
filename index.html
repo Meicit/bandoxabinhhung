@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bản đồ xã (Leaflet) — Demo</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-sA+e2H6kP3pT9fY+g7k6i2w1QK0QmQbKZ4f0gH7r0+8=" crossorigin=""/>
+  <style>
+    html,body,#map{height:100%;margin:0;padding:0}
+    #map{width:100vw;height:100vh}
+    .info{padding:6px 8px;background:white;background:rgba(255,255,255,0.9);box-shadow:0 0 15px rgba(0,0,0,0.2);border-radius:5px}
+    .legend{line-height:18px;color:#555}
+    .legend i{width:18px;height:18px;float:left;margin-right:8px;opacity:0.7}
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-o9N1j7kYk3FJY0H4bJcXqf5z2b9kY4fQb6aI6b4g9tY=" crossorigin=""></script>
+  <script>
+  /*
+    HƯỚNG DẪN NHANH:
+    1. Chuẩn bị file GeoJSON (xa.geojson) ở EPSG:4326. Nếu bạn có Shapefile (SHP), chuyển bằng ogr2ogr:
+       ogr2ogr -f GeoJSON -t_srs crs:84 xa.geojson xa.shp
+    2. Đặt xa.geojson cùng thư mục với file này (hoặc thay đường dẫn fetch).
+    3. Mở index.html trên webserver (ví dụ: serve, Live Server VSCode, hoặc GitHub Pages).
+
+    Tính năng demo trong file:
+    - hiển thị ranh giới xã từ GeoJSON
+    - tô màu theo thuộc tính (ví dụ: mật độ dân số hoặc loại đất)
+    - popup khi click hiện thông tin thuộc tính
+    - highlight khi hover
+    - control basemaps và layer
+    - legend
+  */
+
+  // Khởi tạo map
+  const map = L.map('map').setView([10.8, 106.6], 11); // thay trung tâm và zoom phù hợp
+
+  // Basemap OSM
+  const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  // Thêm một basemap khác (CartoDB Positron)
+  const positron = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19,
+    attribution: '&copy; CARTO'
+  });
+
+  // Hàm màu theo thuộc tính (ví dụ: "dantoc" hoặc "pop_density")
+  function getColor(d){
+    return d > 1000 ? '#800026' :
+           d > 500  ? '#BD0026' :
+           d > 200  ? '#E31A1C' :
+           d > 100  ? '#FC4E2A' :
+           d > 50   ? '#FD8D3C' :
+           d > 20   ? '#FEB24C' :
+           d > 10   ? '#FED976' :
+                     '#FFEDA0';
+  }
+
+  // style cho GeoJSON layer
+  function style(feature){
+    // Thay 'pop_density' bằng tên trường thực tế trong file geojson của bạn
+    const val = feature.properties && feature.properties.pop_density ? feature.properties.pop_density : 0;
+    return {
+      fillColor: getColor(val),
+      weight: 1,
+      opacity: 1,
+      color: 'white',
+      dashArray: '3',
+      fillOpacity: 0.7
+    };
+  }
+
+  // highlight khi hover
+  function highlightFeature(e){
+    const layer = e.target;
+    layer.setStyle({
+      weight: 3,
+      color: '#666',
+      dashArray: '',
+      fillOpacity: 0.9
+    });
+    if (!L.Browser.ie && !L.Browser.opera && !L.Browser.edge) {
+      layer.bringToFront();
+    }
+    info.update(layer.feature.properties);
+  }
+
+  function resetHighlight(e){
+    geojson.resetStyle(e.target);
+    info.update();
+  }
+
+  function zoomToFeature(e){
+    map.fitBounds(e.target.getBounds());
+  }
+
+  function onEachFeature(feature, layer){
+    layer.on({
+      mouseover: highlightFeature,
+      mouseout: resetHighlight,
+      click: zoomToFeature
+    });
+
+    // Tạo popup: hiển thị một vài thuộc tính
+    const props = feature.properties || {};
+    let popupHtml = '<div style="font-size:14px"><strong>' + (props.NAME || 'Xã') + '</strong><br/>';
+    // Thêm các trường bạn muốn hiển thị
+    if (props.population) popupHtml += 'Dân số: ' + props.population + '<br/>';
+    if (props.pop_density) popupHtml += 'Mật độ: ' + props.pop_density + ' /km²<br/>';
+    if (props.area) popupHtml += 'Diện tích: ' + props.area + ' ha<br/>';
+    popupHtml += '</div>';
+    layer.bindPopup(popupHtml);
+  }
+
+  // Control thông tin ở góc
+  const info = L.control();
+  info.onAdd = function(map){
+    this._div = L.DomUtil.create('div','info');
+    this.update();
+    return this._div;
+  };
+  info.update = function(props){
+    this._div.innerHTML = '<h4>Thông tin xã</h4>' +  (props ?
+      '<b>' + (props.NAME || 'Xã') + '</b><br/>' + (props.population ? ('Dân số: '+props.population+'<br/>') : '')
+      : 'Di chuột lên ranh giới để xem thông tin');
+  };
+  info.addTo(map);
+
+  // Legend
+  const legend = L.control({position:'bottomright'});
+  legend.onAdd = function(map){
+    const div = L.DomUtil.create('div','legend');
+    const grades = [0,10,20,50,100,200,500,1000];
+    let labels = [];
+    div.innerHTML = '<div class="info"><strong>Mật độ (pop/km²)</strong></div>';
+    for (let i=0;i<grades.length;i++){
+      div.innerHTML +=
+        '<i style="background:' + getColor(grades[i] + 1) + '"></i> ' +
+        grades[i] + (grades[i+1] ? '&ndash;' + grades[i+1] + '<br>' : '+');
+    }
+    return div;
+  };
+  legend.addTo(map);
+
+  // GeoJSON layer (khai báo biến ngoài để reset style)
+  let geojson;
+
+  // Load file GeoJSON (thay 'xa.geojson' bằng đường dẫn thực tế)
+  fetch('xa.geojson')
+    .then(resp => {
+      if (!resp.ok) throw new Error('Không tải được xa.geojson. Hãy đặt file vào cùng thư mục hoặc kiểm tra đường dẫn.');
+      return resp.json();
+    })
+    .then(data => {
+      // Nếu cần, kiểm tra cấu trúc properties
+      console.log('GeoJSON loaded, features:', data.features.length);
+      geojson = L.geoJSON(data, {style: style, onEachFeature: onEachFeature}).addTo(map);
+      // Fit map tới ranh giới toàn bộ
+      map.fitBounds(geojson.getBounds());
+    })
+    .catch(err => {
+      alert(err.message);
+      console.error(err);
+    });
+
+  // Thêm control layer
+  const baseMaps = {"OpenStreetMap": osm, "Positron": positron};
+  const overlayMaps = {"Ranh giới xã": L.layerGroup()};
+  // Khi geojson load xong bạn có thể gắn nó vào overlayMaps["Ranh giới xã"] nếu muốn control cụ thể.
+  L.control.layers(baseMaps, overlayMaps).addTo(map);
+
+  // Scale
+  L.control.scale().addTo(map);
+
+  </script>
+</body>
+</html>
